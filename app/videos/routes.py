@@ -68,7 +68,7 @@ def index():
         }
         for v in video_objects
     ]
-
+    print("Hello World")
     return jsonify({"videos": videos}), 200
 
 
@@ -238,6 +238,7 @@ def buy(video_id):
 
     else:
       print(auth_url)
+      print("Payment Initialization failed")
       return jsonify({'message': "Payment Initialization failed"}), 500
 
 
