@@ -55,10 +55,9 @@ def apply():
       
     tutor = TutorProfile.query.filter_by(user_id=current_user.id).first()
     if tutor:
-        return jsonify({'error': 'You are already registered as a tutor'}),403
+        return jsonify({'error': 'You are already registered to be a tutor'}),403
 
     data = request.get_json(silent=True)
-    print(data)
     bio = data.get("bio")
     courses = data.get("courses")
     
