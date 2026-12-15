@@ -1,4 +1,4 @@
-from flask import render_template, redirect, url_for, request, abort, flash
+from flask import render_template, redirect, url_for, request, abort, flash, jsonify
 from ..models import Video, Review, TutorProfile, Purchase
 from flask import current_app
 from . import videos
@@ -49,82 +49,147 @@ def index():
     course = request.args.get('course')
 
     if course:
-        videos = Video.query.filter_by(course_code=course).all()
-    else:
-        videos = Video.query.all()
+        video_objects = Video.query.filter_by(course_code=course).all()
 
-    return render_template('videos/index.html', videos=videos)
+    else:
+        video_objects = Video.query.all()
+
+    # this search feature is broken it uses url parameters to work fix it
+    # It looked explicitly for the search keywords and didn't return anything in general
+    videos = [
+        {
+            "id": v.id,
+            "title": v.title,
+            "course_code": v.course_code,
+            "price": v.price,
+            "is_free": v.is_free,
+            "view_count": v.view_count,
+            "tutor_name": v.tutor.user.full_name
+        }
+        for v in video_objects
+    ]
+    print("Hello World")
+    return jsonify({"videos": videos}), 200
+
 
 @videos.route('/show_video/<int:video_id>')
 @login_required
 def show_video(video_id):
-    review_form = ReviewForm()
-    buy_form = BuyForm()
     current_video = Video.query.get_or_404(video_id)
     current_video_url = current_video.youtube_url
     VIDEO_ID = extract_video_id(current_video_url)
-    
-    video_access, owner = can_access_video(current_user, current_video)
+    if Review.query.filter_by(video_id=video_id, student_id=current_user.id).first():
+      has_review = True
+    else:
+      has_review = False
+    video_access, owner, message = can_access_video(current_user, current_video)
     if not video_access:
-      flash("You must buy this video to watch it") 
-    return render_template('videos/video.html', VIDEO_ID=VIDEO_ID, ACCESS=video_access, OWNER=owner, video=current_video, review_form=review_form, buy_form=buy_form)
+      return jsonify({"error": "You must buy this video to watch it", 'video': {
+       'access': video_access,
+        'id': current_video.id,
+        'is_owner': owner,
+        'price' : current_video.price,
+        'title': current_video.title,
+        'course_code': current_video.course_code,
+        'description': current_video.description,
+        'tutor' : current_video.tutor.user.full_name,
+        'tutor_user_id': current_video.tutor.user.id,
+        'reviews': [{'id':r.id, 
+                     'rating':r.rating, 
+                     'comment':r.comment,
+                     'name': r.student.full_name
+                     } for r in current_video.reviews]
+    }}), 402
+
+    current_video.view_count += 1
+    db.session.commit()
+    return jsonify({'message': message, 
+                    'video': {
+       'access': video_access,
+        'id': current_video.id,
+        'is_owner': owner,
+        'price' : current_video.price,
+        'title': current_video.title,
+        'course_code': current_video.course_code,
+        'description': current_video.description,
+        'tutor' : current_video.tutor.user.full_name,
+        'tutor_user_id': current_video.tutor.user.id,
+        'has_review': has_review,
+        'VIDEO_ID': VIDEO_ID,
+        'reviews': [{'id':r.id, 
+                     'rating':r.rating, 
+                     'comment':r.comment,
+                     'full_name': r.student.full_name,
+                     'avatar_filename':r.student.avatar_filename
+                     } for r in current_video.reviews]
+    }
+       }), 200
+    
 
 
 
 
 
-@videos.route('/upload', methods=['POST', 'GET'])
+
+@videos.route('/upload', methods=['POST'])
 @login_required
 @tutor_required
 def upload_video():
     upload_video_form = UploadVideoForm()
-    if request.method == 'POST':
-        if upload_video_form.validate_on_submit():
-          title = upload_video_form.title.data
-          course_code = upload_video_form.course_code.data
-          description = upload_video_form.description.data
-          youtube_url = upload_video_form.youtube_url.data
-          price = upload_video_form.price.data
-          is_free = request.form.get('is_free')== 'True'
+    data = request.get_json(silent=True)
+
+    if not data:
+      return jsonify({"error": "Invalid or missing JSON body"}), 400
+
+    
+    if upload_video_form.validate_on_submit():
+      title = data.get('title')
+      course_code = data.get('course_code')
+      description = data.get('description')
+      youtube_url = data.get('youtube_url')
+      price = data.get('price')
+      is_free = data.get('is_free')
+      #is free should cancel out price from getting filled
       
-          new_video = Video(
-              tutor_id = current_user.tutor_profile.id,
-              title = title,
-              course_code = course_code,
-              description = description,
-              youtube_url = youtube_url,
-              is_free = is_free,
-              price = price
-              
-              )
-          db.session.add(new_video)
-          db.session.commit()
-          flash("VIDEO ADDED")
-          return redirect(url_for('tutors.profile', user_id=current_user.id))
-        else:
-            flash(upload_video_form.errors)
-            pass
-    return render_template('videos/upload.html', form=upload_video_form)
+      new_video = Video(
+          tutor_id = current_user.tutor_profile.id,
+          title = title,
+          course_code = course_code,
+          description = description,
+          youtube_url = youtube_url,
+          is_free = is_free,
+          price = price
+          
+          )
+      db.session.add(new_video)
+      db.session.commit()
+      return jsonify({"message": "Video Uploaded Successfully"}), 201
+    else:
+        return jsonify({'error': upload_video_form.errors}), 400
   
 @videos.route('/review/<int:video_id>', methods=["POST"])
 @login_required
 def review(video_id):
     review_form = ReviewForm()
+    data = request.get_json(silent=True)
+
+    if not data:
+      return jsonify({"error": "Invalid or missing JSON body"}), 400
+
     current_video = Video.query.get_or_404(video_id)
-    comment = request.form.get('comment')
-    rating = request.form.get('rating')
-    video_access, owner = can_access_video(current_user, current_video)
+    comment = data.get('comment')
+    rating = data.get('rating')
+    video_access, owner, message = can_access_video(current_user, current_video)
     if not video_access:
-        flash('You must have access to this video before reviewing it')
-        return redirect(url_for('videos.show_video', video_id=video_id))
+        return jsonify({'message': message}), 403
     if owner:
-        flash('You cannot review a video you own')
-        return redirect(url_for('videos.show_video', video_id= video_id))
+        return jsonify({'message': message}), 403
+        
     
     existing = Review.query.filter_by(video_id=video_id, student_id=current_user.id).first()
     if existing:
-        flash('You have already reviewed this video')
-        return redirect(url_for('videos.show_video', video_id=video_id))
+      return jsonify({'message': 'You have already reviewed this video'}), 409
+
     if review_form.validate_on_submit():
       new_review = Review(
               video_id = video_id,
@@ -134,62 +199,68 @@ def review(video_id):
           )
       db.session.add(new_review)
       db.session.commit()
-
-      flash("Review succesfully added")
       recalculate_tutor_rating(current_video, db)
-      # db.session.commit()
-    else:
-      flash(review_form.errors)
-      return redirect(url_for('videos.show_video', video_id= video_id, review_form=review_form))
-    
-    
-    return redirect(url_for('videos.show_video', video_id= video_id, review_form=review_form))
 
-@videos.route('/buy/<int:video_id>', methods=["POST"])
+      return jsonify({'message': 'Review successfully made'}), 201
+
+    else:
+      return jsonify({'errors': review_form.errors}), 400
+
+    
+    
+
+
+@videos.route('/buy/<int:video_id>')
 @login_required
 def buy(video_id):
-    buy_form = BuyForm()
-    PAYSTACK_API_TEST_PKEY = current_app.config['PAYSTACK_API_TEST_PKEY']
-    PAYSTACK_API_TEST_SKEY = current_app.config['PAYSTACK_API_TEST_SKEY']
-    # PAYSTACK_API_TEST_PKEY = os.environ.get("PAYSTACK_API_TEST_SKEY")
-    header = {
-        "Authorization": f"Bearer {PAYSTACK_API_TEST_SKEY}",
-        "Content-Type": "application/json",
-    }
-    url = "https://api.paystack.co/transaction/initialize"
-
+    if Purchase.query.filter_by(student_id=current_user.id, video_id=video_id).first():
+      return jsonify({'error':'You have already purchased this video'}),403
     
-    amount = float(Video.query.get_or_404(video_id).price)
+    current_video = Video.query.get_or_404(video_id)
+
+    amount = float(current_video.price)
     amount *= 100
     email = current_user.email
-    callback_url = url_for('videos.show_video', video_id=video_id)
+    FRONTEND_BASE_URL = current_app.config['FRONTEND_BASE_URL']
+
+    callback_url = f"{FRONTEND_BASE_URL}videos/show_video/{current_video.id}"
+    url_for('videos.show_video', video_id=video_id)
     metadata = {"video_id": video_id,
                 "student_id": current_user.id
                 }
 
-
     auth_url = initialize_transaction(email, amount, callback_url, metadata)
 
     if auth_url:
-      return redirect(auth_url)
+      return jsonify({'message': "Payment Initialization successful",
+                      'auth_url': auth_url
+                      }), 200
+
     else:
-      return redirect(url_for('videos.show_video', video_id=video_id))
+      print(auth_url)
+      print("Payment Initialization failed")
+      return jsonify({'message': "Payment Initialization failed"}), 500
 
 
 @videos.route('/payment/callback', methods=["GET"])
-@login_required
+# @login_required
 def payment_callback():
   reference = request.args.get("reference")
   data = verify_transaction(reference)
+  FRONTEND_BASE_URL = current_app.config['FRONTEND_BASE_URL']
 
   if not data or not data.get('data') or data['data'].get('status') != 'success':
     flash('Payment could not be verified. Please try again.')
-    return redirect(url_for('videos.index'))
-
+    return redirect(f"{FRONTEND_BASE_URL}videos?error=payment_failed")
+  
   
   video_id = data['data']['metadata']['video_id']
   flash("Payment received! We're confirming it now — this can take a few seconds.")
-  return redirect(url_for('videos.show_video', video_id=video_id))
+  
+  # callback_url = url_for('videos.payment_callback', _external=True)
+  redirect_url = f"{FRONTEND_BASE_URL}videos/{video_id}"
+  return redirect(redirect_url)#This will connect with my react front end
+
 
 
 
@@ -198,7 +269,7 @@ def handle_paystack_webhook():
     PAYSTACK_API_TEST_SKEY = current_app.config["PAYSTACK_API_TEST_SKEY"]   
     paystack_signature = request.headers.get('x-paystack-signature')
     if not paystack_signature:
-        abort(401)
+      abort(401)
 
 
     raw_payload = request.get_data()
@@ -209,7 +280,6 @@ def handle_paystack_webhook():
     ).hexdigest()
 
     if hmac.compare_digest(computed_hash, paystack_signature):
-
       payload = request.get_json()
       reference = payload['data']['reference']
       

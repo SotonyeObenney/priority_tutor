@@ -7,7 +7,7 @@ from flask_wtf import FlaskForm
 from wtforms import StringField, SubmitField, EmailField, PasswordField
 from wtforms.validators import DataRequired #You can also add some length of characters
 
-from flask_login import login_user
+from flask_login import login_user, login_required
 from flask_login import logout_user, current_user
 
 
@@ -25,26 +25,47 @@ class RegisterForm(FlaskForm):
     faculty = StringField('Faculty', validators=[DataRequired()])
     department = StringField('Department', validators=[DataRequired()])
 
-    
+@auth.route("/me")
+@login_required
+def me():
+    return jsonify({
+              "user": {"id": current_user.id, 
+                       "email": current_user.email, 
+                       "full_name": current_user.full_name, 
+                       "is_tutor": current_user.is_tutor, 
+                       "is_admin":current_user.is_admin, "university": current_user.university.name
+                       , "avatar_filename": current_user.avatar_filename}
+          }), 200 
+   
 
-@auth.route('/register', methods=['POST'])
+
+@auth.route('/register', methods=['POST', 'GET'])
 def register():
-
+    if request.method == "GET":
+           universities = University.query.all()
+           return jsonify({"universities":[{
+              "university_id": uni.id,
+              "university_name": uni.name
+              } for uni in universities]}), 200
+    #there should be some link in the frontend for the frontend to query the database for the university ID's to put in this route
     # if current_user.is_authenticated: Have react check this instead and do conditional routing
     #     return redirect(url_for('videos.index'))
-    
+    data = request.get_json(silent=True)
     register_form = RegisterForm()
 
-    email = request.form.get('email')
-    password = request.form.get('password')
-    confirm_password = request.form.get('confirm_password')
-    full_name = request.form.get('full_name')
-    faculty = request.form.get('faculty')
-    department = request.form.get('department')
-    level = request.form.get('level')
-    university_id = request.form.get('university_id')
+    email = data.get('email')
+    password = data.get('password')
+    confirm_password = data.get('confirm_password')
+    full_name = data.get('full_name')
+    faculty = data.get('faculty')
+    department = data.get('department')
+    level = data.get('level')
+    university_id = data.get('university_id')
 
-    
+
+
+    if not data:
+      return jsonify({"error": "Invalid or missing JSON body"}), 400
 
     if not email or not password or not full_name:
       return jsonify({'error':'All fields are required.'}), 400
@@ -56,6 +77,7 @@ def register():
     
 
     if User.query.filter_by(email=email).first():
+        print("already registered")
         return jsonify({'error': 'email has already been registered'}), 409
 
     if register_form.validate_on_submit():
@@ -93,21 +115,23 @@ def register():
 
 @auth.route('/login', methods=['POST'])
 def login():
-    if current_user.is_authenticated:
-        return redirect(url_for("videos.index"))
 
-
+    data = request.get_json(silent=True)
     login_form = LoginForm()
-
-    email = request.form.get('email')
-    password = request.form.get('password')
+    
+    if not data:
+      return jsonify({"error": "Invalid or missing JSON body"}), 400
+    
+    email = data.get('email')
+    password = data.get('password')
     user = User.query.filter_by(email=email).first()
-    
-    
+
     if not user:
+        print("No account found with that email.")
         return jsonify({"error": "No account found with that email."}), 401
     
     if not check_password_hash(user.password_hash, password):
+        print("Incorrect password. Please try again.")
         return jsonify({"error": "Incorrect password. Please try again."}), 401
 
     if login_form.validate_on_submit():
@@ -117,7 +141,7 @@ def login():
           "user": {"id": user.id, "email": user.email, "full_name": user.full_name, "is_tutor": user.is_tutor}
       }), 200    
 
-#go over how to write restful message dicts
+
 @auth.route('/logout')
 def logout():
     logout_user()
