@@ -215,22 +215,13 @@ def test_register_post_invalid_level_or_university(client, university):
     }
 
 
-@pytest.mark.xfail(
-    raises=AttributeError,
-    strict=True,
-    reason="auth.register accesses data.get('email') before checking `if not data:`",
-)
 def test_register_post_missing_json_body(client):
     """POST /auth/register with no JSON body should return 400."""
     resp = client.post("/auth/register")
     assert resp.status_code == 400
 
 
-@pytest.mark.xfail(
-    raises=TypeError,
-    strict=True,
-    reason="auth.register has no return statement when RegisterForm.validate_on_submit() is False",
-)
+
 def test_register_post_missing_faculty_or_department(client, university):
     """POST /auth/register missing faculty or department should return 400."""
     resp = client.post(
