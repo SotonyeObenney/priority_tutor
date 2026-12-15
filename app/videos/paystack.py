@@ -9,12 +9,13 @@ from ..extensions import db
     
       
 def initialize_transaction(email, amount, callback_url, metadata):
-    PAYSTACK_API_TEST_PKEY = current_app.config['PAYSTACK_API_TEST_PKEY']
+
     PAYSTACK_API_TEST_SKEY = current_app.config['PAYSTACK_API_TEST_SKEY']
     header = {
       "Authorization": f"Bearer {PAYSTACK_API_TEST_SKEY}",
       "Content-Type": "application/json",
         }
+    print(PAYSTACK_API_TEST_SKEY)
 
     url = "https://api.paystack.co/transaction/initialize"
     try:
@@ -27,10 +28,10 @@ def initialize_transaction(email, amount, callback_url, metadata):
                                     }
 
                               )
-    
+      print(response.json())
       return response.json()['data']['authorization_url'] 
     except (KeyError, requests.exceptions.ConnectionError):
-      flash("There was an issue rendering the payment page please try again later")
+      print("There was an issue rendering the payment page please try again later")
       return False
 
 

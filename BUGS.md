@@ -3,3 +3,12 @@
 -template html code is now useless
 tests/test_auth.py::test_register_post_missing_json_body FAILED
 tests/test_auth.py::test_register_post_missing_faculty_or_department FAILED
+
+FAILED tests/test_admin.py::test_admin_approve_wrong_role_forbidden - AssertionError: assert 405 == 403
+FAILED tests/test_admin.py::test_admin_approve_bad_or_missing_id_and_wrong_method - AssertionError: assert 405 == 404
+FAILED tests/test_admin.py::test_admin_reject_happy_path - assert 405 == 201
+FAILED tests/test_admin.py::test_admin_reject_not_logged_in - assert 405 == 401
+FAILED tests/test_admin.py::test_admin_reject_wrong_role_forbidden - AssertionError: assert 405 == 403
+FAILED tests/test_admin.py::test_admin_reject_bad_or_missing_id_and_wrong_method - AssertionError: assert 405 == 404
+
+There has to be a way to return payment failed on the frontend of the application incase something breaks at the backend
