@@ -47,10 +47,13 @@ def register():
               "university_id": uni.id,
               "university_name": uni.name
               } for uni in universities]}), 200
-    #there should be some link in the frontend for the frontend to query the database for the university ID's to put in this route
-    # if current_user.is_authenticated: Have react check this instead and do conditional routing
-    #     return redirect(url_for('videos.index'))
+   
     data = request.get_json(silent=True)
+
+    if not data:
+      return jsonify({"error": "Invalid or missing JSON body"}), 400
+    
+
     register_form = RegisterForm()
 
     email = data.get('email')
@@ -64,8 +67,7 @@ def register():
 
 
 
-    if not data:
-      return jsonify({"error": "Invalid or missing JSON body"}), 400
+   
 
     if not email or not password or not full_name:
       return jsonify({'error':'All fields are required.'}), 400
@@ -107,8 +109,9 @@ def register():
           "message": "Registration successful.",
           "user": {"id": new_user.id, "email": new_user.email, "full_name": new_user.full_name}
       }), 201
-    # universities = University.query.all() how will react get the university ids?
-    # return render_template('auth/register.html', universities=universities, form=register_form)
+    else:
+      return jsonify({"error":"invalid credentials"}), 400
+
 
 
     
@@ -124,6 +127,10 @@ def login():
     
     email = data.get('email')
     password = data.get('password')
+
+    if not email or not password:
+      return jsonify({"error": "Email and password are required."}), 400
+
     user = User.query.filter_by(email=email).first()
 
     if not user:
