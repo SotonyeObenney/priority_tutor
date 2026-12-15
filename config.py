@@ -1,8 +1,8 @@
 import os
 
 class Config:
-    SECRET_KEY = os.environ.get("SECRET_KEY") or "dev-secret-key"
-    SQLALCHEMY_DATABASE_URI = os.environ.get("DATABASE_URI") or "sqlite:///priority_tutor.db"
+    SECRET_KEY = os.environ.get("SECRET_KEY")
+    SQLALCHEMY_DATABASE_URI = os.environ.get("DATABASE_URI")
     SQLALCHEMY_TRACK_MODIFICATIONS = False
     PAYSTACK_API_TEST_PKEY = os.environ.get("PAYSTACK_API_TEST_PKEY")
     PAYSTACK_API_TEST_SKEY = os.environ.get("PAYSTACK_API_TEST_SKEY")
