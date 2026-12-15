@@ -58,8 +58,11 @@ def apply():
         return jsonify({'error': 'You are already registered to be a tutor'}),403
 
     data = request.get_json(silent=True)
-    bio = data.get("bio")
-    courses = data.get("courses")
+    if data:
+      bio = data.get("bio")
+      courses = data.get("courses")
+    else:
+       return jsonify({'error': 'Invalid application'}), 400
     
     if apply_form.validate_on_submit():
       new_tutor = TutorProfile(
@@ -71,6 +74,8 @@ def apply():
       db.session.add(new_tutor)
       db.session.commit()
       return jsonify({'message':'Application submitted'}),201
+    else:
+      return jsonify({'error': 'Invalid application'}), 400
 
 
 

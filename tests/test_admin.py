@@ -92,7 +92,7 @@ def test_admin_approve_happy_path(user_factory, tutor_factory, login_client):
     user_factory(email="admin@example.com", password="pw", is_admin=True)
     client = login_client("admin@example.com", "pw")
 
-    resp = client.get(f"/admin/approve/{profile.id}")
+    resp = client.post(f"/admin/approve/{profile.id}")
     assert resp.status_code == 201
     assert resp.get_json() == {"message": "Tutor profile approved."}
     assert profile.is_approved is True
@@ -102,9 +102,10 @@ def test_admin_approve_happy_path(user_factory, tutor_factory, login_client):
 def test_admin_approve_not_logged_in(client, tutor_factory):
     """Unauthenticated GET /admin/approve/<tutor_id> returns 401."""
     _, profile = tutor_factory(email="applicant@example.com", is_approved=False, is_tutor=False)
-    resp = client.get(f"/admin/approve/{profile.id}")
+    resp = client.post(f"/admin/approve/{profile.id}")
     assert resp.status_code == 401
 
+#The tests here are failing downwards
 
 def test_admin_approve_wrong_role_forbidden(user_factory, tutor_factory, login_client):
     """Non-admin student and tutor receive 403 and leave profile unapproved."""
@@ -115,13 +116,13 @@ def test_admin_approve_wrong_role_forbidden(user_factory, tutor_factory, login_c
     )
     user_factory(email="student@example.com", password="pw", is_admin=False)
     assert (
-        login_client("student@example.com", "pw").get(f"/admin/approve/{profile.id}").status_code
+        login_client("student@example.com", "pw").post(f"/admin/approve/{profile.id}").status_code
         == 403
     )
 
     other_tutor, _ = tutor_factory(email="tutor@example.com", password="pw", is_tutor=True)
     assert (
-        login_client(other_tutor.email, "pw").get(f"/admin/approve/{profile.id}").status_code
+        login_client(other_tutor.email, "pw").post(f"/admin/approve/{profile.id}").status_code
         == 403
     )
     assert profile.is_approved is False
@@ -129,15 +130,15 @@ def test_admin_approve_wrong_role_forbidden(user_factory, tutor_factory, login_c
 
 
 def test_admin_approve_bad_or_missing_id_and_wrong_method(user_factory, tutor_factory, login_client):
-    """Missing, non-existent, or non-integer tutor_id returns 404; POST returns 405."""
+    """Missing, non-existent, or non-integer tutor_id returns 404; GET returns 405."""
     _, profile = tutor_factory(email="applicant@example.com", is_approved=False, is_tutor=False)
     user_factory(email="admin@example.com", password="pw", is_admin=True)
     client = login_client("admin@example.com", "pw")
 
-    assert client.get("/admin/approve/99999").status_code == 404
-    assert client.get("/admin/approve/not-an-id").status_code == 404
-    assert client.get("/admin/approve/").status_code == 404
-    assert client.post(f"/admin/approve/{profile.id}").status_code == 405
+    assert client.post("/admin/approve/99999").status_code == 404
+    assert client.post("/admin/approve/not-an-id").status_code == 404
+    assert client.post("/admin/approve/").status_code == 404
+    assert client.get(f"/admin/approve/{profile.id}").status_code == 405
 
 
 # ---------------------------------------------------------------------------
@@ -156,7 +157,7 @@ def test_admin_reject_happy_path(user_factory, tutor_factory, login_client):
     user_factory(email="admin@example.com", password="pw", is_admin=True)
     client = login_client("admin@example.com", "pw")
 
-    resp = client.get(f"/admin/reject/{profile_id}")
+    resp = client.post(f"/admin/reject/{profile_id}")
     assert resp.status_code == 201
     assert resp.get_json() == {"message": "Tutor profile rejected."}
     assert TutorProfile.query.get(profile_id) is None
@@ -166,7 +167,7 @@ def test_admin_reject_happy_path(user_factory, tutor_factory, login_client):
 def test_admin_reject_not_logged_in(client, tutor_factory):
     """Unauthenticated GET /admin/reject/<tutor_id> returns 401."""
     _, profile = tutor_factory(email="applicant@example.com", is_approved=False, is_tutor=False)
-    resp = client.get(f"/admin/reject/{profile.id}")
+    resp = client.post(f"/admin/reject/{profile.id}")
     assert resp.status_code == 401
 
 
@@ -179,13 +180,13 @@ def test_admin_reject_wrong_role_forbidden(user_factory, tutor_factory, login_cl
     )
     user_factory(email="student@example.com", password="pw", is_admin=False)
     assert (
-        login_client("student@example.com", "pw").get(f"/admin/reject/{profile.id}").status_code
+        login_client("student@example.com", "pw").post(f"/admin/reject/{profile.id}").status_code
         == 403
     )
 
     other_tutor, _ = tutor_factory(email="tutor@example.com", password="pw", is_tutor=True)
     assert (
-        login_client(other_tutor.email, "pw").get(f"/admin/reject/{profile.id}").status_code
+        login_client(other_tutor.email, "pw").post(f"/admin/reject/{profile.id}").status_code
         == 403
     )
     assert TutorProfile.query.get(profile.id) is not None
@@ -197,7 +198,7 @@ def test_admin_reject_bad_or_missing_id_and_wrong_method(user_factory, tutor_fac
     user_factory(email="admin@example.com", password="pw", is_admin=True)
     client = login_client("admin@example.com", "pw")
 
-    assert client.get("/admin/reject/99999").status_code == 404
-    assert client.get("/admin/reject/not-an-id").status_code == 404
-    assert client.get("/admin/reject/").status_code == 404
+    assert client.post("/admin/reject/99999").status_code == 404
+    assert client.post("/admin/reject/not-an-id").status_code == 404
+    assert client.post("/admin/reject/").status_code == 404
     assert client.delete(f"/admin/reject/{profile.id}").status_code == 405

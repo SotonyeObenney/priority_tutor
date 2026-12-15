@@ -119,11 +119,7 @@ def test_tutor_apply_wrong_method(user_factory, login_client):
     assert client.get("/tutors/apply").status_code == 405
 
 
-@pytest.mark.xfail(
-    raises=AttributeError,
-    strict=True,
-    reason="tutors.apply calls data.get('bio') when request.get_json(silent=True) is None",
-)
+
 def test_tutor_apply_missing_json_body(user_factory, login_client):
     """POST /tutors/apply with no JSON body should return 400."""
     user_factory(email="applicant@example.com", password="pw")
@@ -133,11 +129,7 @@ def test_tutor_apply_missing_json_body(user_factory, login_client):
     assert resp.status_code == 400
 
 
-@pytest.mark.xfail(
-    raises=TypeError,
-    strict=True,
-    reason="tutors.apply has no else return when ApplyForm.validate_on_submit() is False",
-)
+
 def test_tutor_apply_missing_fields(user_factory, login_client):
     """POST /tutors/apply missing bio or courses should return 400."""
     user_factory(email="applicant@example.com", password="pw")
