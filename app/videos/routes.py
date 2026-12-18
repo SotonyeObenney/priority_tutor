@@ -9,7 +9,7 @@ from sqlalchemy.orm import joinedload
 from wtforms import FloatField, IntegerField, StringField
 from wtforms.validators import DataRequired, NumberRange, Optional
 
-from ..extensions import db
+from ..extensions import csrf, db
 from ..models import Purchase, Review, TutorProfile, Video
 from ..tutors.helpers import tutor_required
 from . import videos
@@ -274,23 +274,59 @@ def buy(video_id):
     ), 200
 
 
+def _verify_and_record_payment(reference: str) -> tuple[bool, int | None, int]:
+    """Verify a Paystack reference and record the purchase idempotently."""
+    if not reference:
+        return False, None, 400
+
+    verified = verify_transaction(reference)
+    tx_data = verified.get("data") if isinstance(verified, dict) else None
+    if not tx_data or tx_data.get("status") != "success":
+        return False, None, 400
+
+    metadata = tx_data.get("metadata") or {}
+    video_id = metadata.get("video_id")
+    student_id = metadata.get("student_id")
+    if not video_id or not student_id:
+        return False, None, 400
+
+    try:
+        video_id_int = int(video_id)
+        student_id_int = int(student_id)
+    except (TypeError, ValueError):
+        return False, None, 400
+
+    video = db.session.get(Video, video_id_int)
+    if video is None:
+        return False, None, 400
+
+    amount_paid = (tx_data.get("amount") or 0) / 100
+    currency = tx_data.get("currency")
+    if amount_paid < float(video.price) or (currency and currency != "NGN"):
+        return False, None, 400
+
+    _, status_code = record_purchase(
+        student_id_int, video.id, amount_paid, reference, db
+    )
+    if status_code != 200:
+        return False, None, status_code
+
+    return True, video.id, 200
+
+
 @videos.route("/payment/callback", methods=["GET"])
 def payment_callback():
     reference = request.args.get("reference")
     frontend_base_url = current_app.config["FRONTEND_BASE_URL"]
-    data = verify_transaction(reference)
-
-    if not data or not data.get("data") or data["data"].get("status") != "success":
-        return redirect(f"{frontend_base_url}videos?error=payment_failed")
-
-    video_id = (data["data"].get("metadata") or {}).get("video_id")
-    if not video_id:
+    ok, video_id, _ = _verify_and_record_payment(reference)
+    if not ok or video_id is None:
         return redirect(f"{frontend_base_url}videos?error=payment_failed")
 
     return redirect(f"{frontend_base_url}videos/show_video/{video_id}")
 
 
 @videos.route("/payment_webhook", methods=["POST"])
+@csrf.exempt
 def handle_paystack_webhook():
     secret_key = get_paystack_secret_key()
     if not secret_key:
@@ -316,27 +352,8 @@ def handle_paystack_webhook():
         return "OK", 200
 
     reference = (payload.get("data") or {}).get("reference")
-    if not reference:
-        abort(400)
+    ok, _, status_code = _verify_and_record_payment(reference)
+    if not ok:
+        abort(status_code)
 
-    verified = verify_transaction(reference)
-    tx_data = verified.get("data") if isinstance(verified, dict) else None
-    if not tx_data or tx_data.get("status") != "success":
-        abort(400)
-
-    metadata = tx_data.get("metadata") or {}
-    video_id = metadata.get("video_id")
-    student_id = metadata.get("student_id")
-    if not video_id or not student_id:
-        abort(400)
-
-    video = db.session.get(Video, int(video_id))
-    if video is None:
-        abort(400)
-
-    amount_paid = (tx_data.get("amount") or 0) / 100
-    currency = tx_data.get("currency")
-    if amount_paid < float(video.price) or (currency and currency != "NGN"):
-        abort(400)
-
-    return record_purchase(int(student_id), video.id, amount_paid, reference, db)
+    return "OK", 200

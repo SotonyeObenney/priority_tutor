@@ -4,6 +4,7 @@ from ..extensions import db
 from ..models import User, University
 from werkzeug.security import generate_password_hash, check_password_hash
 from flask_wtf import FlaskForm
+from flask_wtf.csrf import generate_csrf
 from wtforms import StringField, SubmitField, EmailField, PasswordField
 from wtforms.validators import DataRequired #You can also add some length of characters
 
@@ -149,7 +150,12 @@ def login():
       }), 200    
 
 
-@auth.route('/logout')
+@auth.route('/csrf-token', methods=['GET'])
+def get_csrf_token():
+    return jsonify({"csrf_token": generate_csrf()}), 200
+
+
+@auth.route('/logout', methods=['POST'])
 def logout():
     logout_user()
-    return jsonify({"message": "Logged out."}), 200        
+    return jsonify({"message": "Logged out."}), 200

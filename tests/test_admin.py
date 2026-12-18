@@ -202,3 +202,18 @@ def test_admin_reject_bad_or_missing_id_and_wrong_method(user_factory, tutor_fac
     assert client.post("/admin/reject/not-an-id").status_code == 404
     assert client.post("/admin/reject/").status_code == 404
     assert client.delete(f"/admin/reject/{profile.id}").status_code == 405
+
+
+def test_admin_reject_approved_profile_returns_409(user_factory, tutor_factory, login_client):
+    """Admin cannot reject/delete an already-approved tutor profile (409)."""
+    _, profile = tutor_factory(
+        email="approved@example.com",
+        is_approved=True,
+        is_tutor=True,
+    )
+    user_factory(email="admin@example.com", password="pw", is_admin=True)
+    client = login_client("admin@example.com", "pw")
+
+    resp = client.post(f"/admin/reject/{profile.id}")
+    assert resp.status_code == 409
+    assert TutorProfile.query.get(profile.id) is not None

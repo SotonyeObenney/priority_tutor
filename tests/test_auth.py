@@ -321,15 +321,23 @@ def test_login_wrong_method(client):
 
 
 # ---------------------------------------------------------------------------
-# GET /auth/logout
+# GET /auth/csrf-token & POST /auth/logout
 # ---------------------------------------------------------------------------
 
+def test_csrf_token_endpoint_returns_token(client):
+    """GET /auth/csrf-token returns 200 with a CSRF token string."""
+    resp = client.get("/auth/csrf-token")
+    assert resp.status_code == 200
+    assert isinstance(resp.get_json().get("csrf_token"), str)
+    assert len(resp.get_json()["csrf_token"]) > 0
+
+
 def test_logout_happy_path(user_factory, login_client):
-    """GET /auth/logout clears the session and subsequent /auth/me returns 401."""
+    """POST /auth/logout clears the session and subsequent /auth/me returns 401."""
     user_factory(email="logout@example.com", password="secret")
     client = login_client("logout@example.com", "secret")
 
-    resp = client.get("/auth/logout")
+    resp = client.post("/auth/logout")
     assert resp.status_code == 200
     assert resp.get_json() == {"message": "Logged out."}
 
@@ -338,13 +346,13 @@ def test_logout_happy_path(user_factory, login_client):
 
 
 def test_logout_when_not_logged_in(client):
-    """GET /auth/logout while unauthenticated still returns 200."""
-    resp = client.get("/auth/logout")
+    """POST /auth/logout while unauthenticated still returns 200."""
+    resp = client.post("/auth/logout")
     assert resp.status_code == 200
     assert resp.get_json() == {"message": "Logged out."}
 
 
 def test_logout_wrong_method(client):
-    """POST /auth/logout is rejected with 405 Method Not Allowed."""
-    resp = client.post("/auth/logout")
+    """GET /auth/logout is rejected with 405 Method Not Allowed."""
+    resp = client.get("/auth/logout")
     assert resp.status_code == 405

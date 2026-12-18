@@ -75,11 +75,16 @@ def verify_transaction(reference):
 
 def record_purchase(student_id, video_id, amount, reference, db_object):
     """Persist a purchase idempotently across duplicate references or concurrent retries."""
-    existing = Purchase.query.filter(
-        (Purchase.paystack_reference == reference)
-        | ((Purchase.student_id == student_id) & (Purchase.video_id == video_id))
+    existing_ref = Purchase.query.filter_by(paystack_reference=reference).first()
+    if existing_ref:
+        if existing_ref.student_id != student_id or existing_ref.video_id != video_id:
+            return "Reference mismatch", 400
+        return "OK", 200
+
+    existing_purchase = Purchase.query.filter_by(
+        student_id=student_id, video_id=video_id
     ).first()
-    if existing:
+    if existing_purchase:
         return "OK", 200
 
     new_purchase = Purchase(
@@ -88,9 +93,15 @@ def record_purchase(student_id, video_id, amount, reference, db_object):
         amount_paid=amount,
         paystack_reference=reference,
     )
-    db_object.session.add(new_purchase)
     try:
+        with db_object.session.begin_nested():
+            db_object.session.add(new_purchase)
+            db_object.session.flush()
         db_object.session.commit()
     except IntegrityError:
-        db_object.session.rollback()
+        existing_after = Purchase.query.filter_by(paystack_reference=reference).first()
+        if existing_after and (
+            existing_after.student_id != student_id or existing_after.video_id != video_id
+        ):
+            return "Reference mismatch", 400
     return "OK", 200

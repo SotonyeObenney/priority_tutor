@@ -439,7 +439,7 @@ def test_review_video_forbidden_for_owner_and_non_purchaser(
     assert unpaid_resp.status_code == 403
     assert unpaid_resp.get_json() == {"message": "Purchase required"}
 
-    student_client.get("/auth/logout")
+    student_client.post("/auth/logout")
     tutor_client = login_client(tutor_user.email, "pw")
     owner_resp = tutor_client.post(
         f"/videos/review/{free_video.id}",
@@ -554,7 +554,7 @@ def test_buy_video_already_purchased_free_owner_missing_or_gateway_failure(
     assert fail_resp.status_code == 500
     assert fail_resp.get_json() == {"message": "Payment Initialization failed"}
 
-    client.get("/auth/logout")
+    client.post("/auth/logout")
     tutor_client = login_client(tutor_user.email, "pw")
     owner_resp = tutor_client.post(f"/videos/buy/{other_video.id}")
     assert owner_resp.status_code == 403
@@ -565,18 +565,49 @@ def test_buy_video_already_purchased_free_owner_missing_or_gateway_failure(
 # GET /videos/payment/callback
 # ---------------------------------------------------------------------------
 
-def test_payment_callback_happy_path_without_login(monkeypatch, app, client):
-    """Payment callback redirects to the frontend video page when verification succeeds."""
+def test_payment_callback_happy_path_without_login(
+    monkeypatch, app, client, user_factory, tutor_factory, video_factory
+):
+    """Payment callback verifies, records the purchase idempotently, and redirects to the video page."""
+    app.config["PAYSTACK_API_TEST_SKEY"] = "test-paystack-secret"
+    _, profile = tutor_factory(email="tutor@example.com")
+    video = video_factory(profile, price=2500.0)
+    student = user_factory(email="buyer@example.com")
+
     monkeypatch.setattr(
         "app.videos.routes.verify_transaction",
-        lambda ref: {"data": {"status": "success", "metadata": {"video_id": 42}}}
+        lambda ref: {
+            "data": {
+                "status": "success",
+                "amount": 250000,
+                "currency": "NGN",
+                "metadata": {"video_id": video.id, "student_id": student.id},
+            }
+        }
         if ref == "ref_ok"
         else False,
     )
 
-    resp = client.get("/videos/payment/callback?reference=ref_ok")
-    assert resp.status_code == 302
-    assert resp.headers["Location"] == f"{app.config['FRONTEND_BASE_URL']}videos/show_video/42"
+    resp1 = client.get("/videos/payment/callback?reference=ref_ok")
+    assert resp1.status_code == 302
+    assert resp1.headers["Location"] == f"{app.config['FRONTEND_BASE_URL']}videos/show_video/{video.id}"
+
+    # Re-visiting callback or receiving webhook for the same reference must not duplicate Purchase
+    resp2 = client.get("/videos/payment/callback?reference=ref_ok")
+    assert resp2.status_code == 302
+
+    raw_body = json.dumps(
+        {"event": "charge.success", "data": {"reference": "ref_ok"}}
+    ).encode("utf-8")
+    sig = _sign_payload("test-paystack-secret", raw_body)
+    webhook_resp = client.post(
+        "/videos/payment_webhook",
+        data=raw_body,
+        content_type="application/json",
+        headers={"x-paystack-signature": sig},
+    )
+    assert webhook_resp.status_code == 200
+    assert Purchase.query.filter_by(student_id=student.id, video_id=video.id).count() == 1
 
 
 def test_payment_callback_missing_or_failed_verification(monkeypatch, app, client):
@@ -771,3 +802,41 @@ def test_payment_webhook_rejects_underpaid_wrong_currency_and_missing_secret(
     )
     assert ignore_resp.status_code == 200
     assert Purchase.query.count() == 0
+
+
+def test_payment_webhook_rejects_reused_reference_for_different_student_or_video(
+    monkeypatch, app, client, user_factory, tutor_factory, video_factory, purchase_factory
+):
+    """Replaying an existing paystack_reference with different student/video metadata returns 400."""
+    app.config["PAYSTACK_API_TEST_SKEY"] = "test-paystack-secret"
+    _, profile = tutor_factory(email="tutor@example.com")
+    v1 = video_factory(profile, title="V1", price=2000.0)
+    v2 = video_factory(profile, title="V2", price=2000.0)
+    s1 = user_factory(email="s1@example.com")
+    s2 = user_factory(email="s2@example.com")
+    purchase_factory(s1, v1, amount_paid=2000.0, reference="ref_taken")
+
+    raw_body = json.dumps(
+        {"event": "charge.success", "data": {"reference": "ref_taken"}}
+    ).encode("utf-8")
+    sig = _sign_payload("test-paystack-secret", raw_body)
+    monkeypatch.setattr(
+        "app.videos.routes.verify_transaction",
+        lambda ref: {
+            "data": {
+                "status": "success",
+                "amount": 200000,
+                "currency": "NGN",
+                "metadata": {"video_id": v2.id, "student_id": s2.id},
+            }
+        },
+    )
+
+    resp = client.post(
+        "/videos/payment_webhook",
+        data=raw_body,
+        content_type="application/json",
+        headers={"x-paystack-signature": sig},
+    )
+    assert resp.status_code == 400
+    assert Purchase.query.filter_by(student_id=s2.id, video_id=v2.id).count() == 0

@@ -92,9 +92,10 @@ def test_upload_avatar_happy_path_and_replaces_old_file(
     )
     client = login_client("avatar@example.com", "pw")
 
+    png_bytes = b"\x89PNG\r\n\x1a\nfake-png-payload"
     resp = client.post(
         "/users/upload_avatar",
-        data={"avatar": (io.BytesIO(b"new-png-bytes"), "portrait.png")},
+        data={"avatar": (io.BytesIO(png_bytes), "portrait.png")},
         content_type="multipart/form-data",
     )
     assert resp.status_code == 201
@@ -106,7 +107,7 @@ def test_upload_avatar_happy_path_and_replaces_old_file(
     assert not old_file.exists()
     saved_file = Path(tmp_path) / user.avatar_filename
     assert saved_file.exists()
-    assert saved_file.read_bytes() == b"new-png-bytes"
+    assert saved_file.read_bytes() == png_bytes
 
 
 def test_upload_avatar_not_logged_in(app, tmp_path, client):
@@ -114,7 +115,7 @@ def test_upload_avatar_not_logged_in(app, tmp_path, client):
     app.config["UPLOAD_FOLDER"] = str(tmp_path)
     resp = client.post(
         "/users/upload_avatar",
-        data={"avatar": (io.BytesIO(b"png-bytes"), "pic.png")},
+        data={"avatar": (io.BytesIO(b"\x89PNG\r\n\x1a\nfake-png"), "pic.png")},
         content_type="multipart/form-data",
     )
     assert resp.status_code == 401
@@ -143,6 +144,29 @@ def test_upload_avatar_missing_file_and_invalid_extension(
     )
     assert bad_ext_resp.status_code == 400
     assert "Images only" in bad_ext_resp.get_json()["error"]["avatar"]
+
+    spoofed_resp = client.post(
+        "/users/upload_avatar",
+        data={"avatar": (io.BytesIO(b"<script>alert(1)</script>"), "evil.png")},
+        content_type="multipart/form-data",
+    )
+    assert spoofed_resp.status_code == 400
+    assert "does not match a valid JPG or PNG image" in spoofed_resp.get_json()["error"]["avatar"][0]
+
+
+def test_upload_avatar_rejects_oversized_payload(app, tmp_path, user_factory, login_client):
+    """Uploading a file larger than MAX_CONTENT_LENGTH (2 MB) returns 413."""
+    app.config["UPLOAD_FOLDER"] = str(tmp_path)
+    user_factory(email="big@example.com", password="pw")
+    client = login_client("big@example.com", "pw")
+
+    oversized = b"\x89PNG\r\n\x1a\n" + (b"0" * (2 * 1024 * 1024 + 1024))
+    resp = client.post(
+        "/users/upload_avatar",
+        data={"avatar": (io.BytesIO(oversized), "huge.png")},
+        content_type="multipart/form-data",
+    )
+    assert resp.status_code == 413
 
 
 def test_upload_avatar_wrong_method(user_factory, login_client):
@@ -211,6 +235,7 @@ def test_get_avatar_happy_path_without_login(app, tmp_path, client):
     resp = client.get("/users/get_avatar/public_avatar.png")
     assert resp.status_code == 200
     assert resp.data == b"avatar-image-bytes"
+    assert resp.headers.get("X-Content-Type-Options") == "nosniff"
 
 
 def test_get_avatar_missing_file_and_traversal_blocked(app, tmp_path, client):

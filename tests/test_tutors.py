@@ -199,13 +199,20 @@ def test_tutor_dashboard_not_logged_in(client):
     assert resp.status_code == 401
 
 
-def test_tutor_dashboard_wrong_role_student_and_admin_forbidden(user_factory, login_client):
-    """Non-tutor student and non-tutor admin receive 403 on GET /tutors/dashboard."""
+def test_tutor_dashboard_wrong_role_student_and_admin_forbidden(
+    user_factory, tutor_factory, login_client
+):
+    """Student, non-tutor admin, and unapproved tutor receive 403 on GET /tutors/dashboard."""
     user_factory(email="student@example.com", password="pw", is_tutor=False, is_admin=False)
     assert login_client("student@example.com", "pw").get("/tutors/dashboard").status_code == 403
 
     user_factory(email="admin@example.com", password="pw", is_tutor=False, is_admin=True)
     assert login_client("admin@example.com", "pw").get("/tutors/dashboard").status_code == 403
+
+    unapproved_user, _ = tutor_factory(
+        email="unapproved@example.com", password="pw", is_approved=False, is_tutor=True
+    )
+    assert login_client(unapproved_user.email, "pw").get("/tutors/dashboard").status_code == 403
 
 
 def test_tutor_dashboard_wrong_method(tutor_factory, login_client):
