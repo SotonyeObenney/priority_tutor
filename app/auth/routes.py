@@ -136,11 +136,11 @@ def login():
 
     if not user:
         print("No account found with that email.")
-        return jsonify({"error": "No account found with that email."}), 401
+        return jsonify({"error": "Wrong email or password."}), 401
     
     if not check_password_hash(user.password_hash, password):
-        print("Incorrect password. Please try again.")
-        return jsonify({"error": "Incorrect password. Please try again."}), 401
+
+        return jsonify({"error": "Wrong email or password."}), 401
 
     if login_form.validate_on_submit():
       login_user(user)
