@@ -222,7 +222,7 @@ def review(video_id):
 
     review_form = ReviewForm()
     if not review_form.validate_on_submit():
-        return jsonify({"errors": review_form.errors}), 400
+        return jsonify({"error": review_form.errors}), 400
 
     new_review = Review(
         video_id=video_id,
@@ -312,7 +312,6 @@ def _verify_and_record_payment(reference: str) -> tuple[bool, int | None, int]:
         return False, None, status_code
 
     return True, video.id, 200
-
 
 @videos.route("/payment/callback", methods=["GET"])
 def payment_callback():

@@ -1,4 +1,4 @@
-from flask import abort, current_app, jsonify
+from flask import abort, current_app, jsonify, request
 from flask_login import current_user, login_required
 
 from app.models import TutorProfile
@@ -8,6 +8,8 @@ from . import admin
 
 @admin.before_request
 def require_admin():
+    if request.method == "OPTIONS":
+        return None
     if not current_user.is_authenticated:
         return current_app.login_manager.unauthorized()
     if not current_user.is_admin:
