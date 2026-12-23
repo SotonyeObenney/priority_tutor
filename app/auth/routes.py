@@ -4,6 +4,7 @@ from ..extensions import db
 from ..models import User, University
 from werkzeug.security import generate_password_hash, check_password_hash
 from flask_wtf import FlaskForm
+from flask_wtf.csrf import generate_csrf
 from wtforms import StringField, SubmitField, EmailField, PasswordField
 from wtforms.validators import DataRequired #You can also add some length of characters
 
@@ -135,11 +136,11 @@ def login():
 
     if not user:
         print("No account found with that email.")
-        return jsonify({"error": "No account found with that email."}), 401
+        return jsonify({"error": "Wrong email or password."}), 401
     
     if not check_password_hash(user.password_hash, password):
-        print("Incorrect password. Please try again.")
-        return jsonify({"error": "Incorrect password. Please try again."}), 401
+
+        return jsonify({"error": "Wrong email or password."}), 401
 
     if login_form.validate_on_submit():
       login_user(user)
@@ -149,7 +150,12 @@ def login():
       }), 200    
 
 
-@auth.route('/logout')
+@auth.route('/csrf-token', methods=['GET'])
+def get_csrf_token():
+    return jsonify({"csrf_token": generate_csrf()}), 200
+
+
+@auth.route('/logout', methods=['POST'])
 def logout():
     logout_user()
-    return jsonify({"message": "Logged out."}), 200        
+    return jsonify({"message": "Logged out."}), 200

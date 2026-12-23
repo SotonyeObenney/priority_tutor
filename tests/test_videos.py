@@ -34,8 +34,21 @@ def test_videos_index_happy_path(user_factory, tutor_factory, video_factory, log
                 "view_count": 0,
                 "tutor_name": "Ada Lovelace",
             }
-        ]
+        ],
+        "pagination": {
+            "page": 1,
+            "per_page": 20,
+            "total": 1,
+            "pages": 1,
+        },
     }
+
+    search_resp = client.get("/videos/?q=calc&page=1&per_page=1")
+    assert search_resp.status_code == 200
+    search_json = search_resp.get_json()
+    assert len(search_json["videos"]) == 1
+    assert search_json["videos"][0]["title"] == "Calculus"
+    assert search_json["pagination"]["total"] == 1
 
 
 def test_videos_index_not_logged_in(client):
@@ -52,7 +65,15 @@ def test_videos_index_bad_course_filter_and_wrong_method(user_factory, login_cli
 
     resp = client.get("/videos/?course=UNKNOWN999")
     assert resp.status_code == 200
-    assert resp.get_json() == {"videos": []}
+    assert resp.get_json() == {
+        "videos": [],
+        "pagination": {
+            "page": 1,
+            "per_page": 20,
+            "total": 0,
+            "pages": 0,
+        },
+    }
 
     post_resp = client.post("/videos/")
     assert post_resp.status_code == 405
@@ -239,12 +260,29 @@ def test_upload_video_happy_path(tutor_factory, login_client):
         },
     )
     assert resp.status_code == 201
-    assert resp.get_json() == {"message": "Video Uploaded Successfully"}
+    assert resp.get_json()["message"] == "Video Uploaded Successfully"
 
     saved = Video.query.filter_by(title="Linear Algebra 1").first()
     assert saved is not None
+    assert resp.get_json()["video_id"] == saved.id
     assert saved.tutor_id == profile.id
     assert saved.price == 1200.0
+
+    free_resp = client.post(
+        "/videos/upload",
+        json={
+            "title": "Free Intro",
+            "course_code": "MTH 101",
+            "description": "Free overview",
+            "youtube_url": "https://youtu.be/abcdefghijk",
+            "price": 5000.0,
+            "is_free": True,
+        },
+    )
+    assert free_resp.status_code == 201
+    free_saved = Video.query.filter_by(title="Free Intro").first()
+    assert free_saved.is_free is True
+    assert free_saved.price == 0.0
 
 
 def test_upload_video_not_logged_in(client):
@@ -271,8 +309,29 @@ def test_upload_video_wrong_role_student_forbidden(user_factory, login_client):
     assert resp.status_code == 403
 
 
+def test_upload_video_unapproved_tutor_forbidden(tutor_factory, login_client):
+    """Tutor whose TutorProfile is not yet approved receives 403 on POST /videos/upload."""
+    tutor_user, _ = tutor_factory(
+        email="unapproved@example.com", password="pw", is_approved=False, is_tutor=True
+    )
+    client = login_client(tutor_user.email, "pw")
+
+    resp = client.post(
+        "/videos/upload",
+        json={
+            "title": "Pending Tutor Video",
+            "course_code": "COS 101",
+            "description": "Should be blocked",
+            "youtube_url": "https://youtu.be/abcdefghijk",
+            "price": 500.0,
+            "is_free": False,
+        },
+    )
+    assert resp.status_code == 403
+
+
 def test_upload_video_bad_or_missing_input(tutor_factory, login_client):
-    """POST /videos/upload with missing body, missing fields, or invalid price returns 400."""
+    """POST /videos/upload with missing body, missing fields, bad URL, or invalid price returns 400."""
     tutor_user, _ = tutor_factory(email="tutor@example.com", password="pw")
     client = login_client(tutor_user.email, "pw")
 
@@ -283,6 +342,34 @@ def test_upload_video_bad_or_missing_input(tutor_factory, login_client):
     missing_fields = client.post("/videos/upload", json={"title": "Only Title"})
     assert missing_fields.status_code == 400
     assert "course_code" in missing_fields.get_json()["error"]
+
+    bad_url = client.post(
+        "/videos/upload",
+        json={
+            "title": "Bad URL",
+            "course_code": "COS 101",
+            "description": "Not YouTube",
+            "youtube_url": "https://example.com/video.mp4",
+            "price": 500.0,
+            "is_free": False,
+        },
+    )
+    assert bad_url.status_code == 400
+    assert "youtube_url" in bad_url.get_json()["error"]
+
+    zero_paid_price = client.post(
+        "/videos/upload",
+        json={
+            "title": "Zero Paid Price",
+            "course_code": "COS 101",
+            "description": "Must be > 0",
+            "youtube_url": "https://youtu.be/abcdefghijk",
+            "price": 0.0,
+            "is_free": False,
+        },
+    )
+    assert zero_paid_price.status_code == 400
+    assert "price" in zero_paid_price.get_json()["error"]
 
     bad_price = client.post(
         "/videos/upload",
@@ -352,7 +439,7 @@ def test_review_video_forbidden_for_owner_and_non_purchaser(
     assert unpaid_resp.status_code == 403
     assert unpaid_resp.get_json() == {"message": "Purchase required"}
 
-    student_client.get("/auth/logout")
+    student_client.post("/auth/logout")
     tutor_client = login_client(tutor_user.email, "pw")
     owner_resp = tutor_client.post(
         f"/videos/review/{free_video.id}",
@@ -378,6 +465,14 @@ def test_review_video_bad_missing_duplicate_and_not_found(
     assert missing_comment.status_code == 400
     assert "comment" in missing_comment.get_json()["errors"]
 
+    for bad_rating in (None, "abc", 0, 6):
+        payload = {"comment": "Check rating"}
+        if bad_rating is not None:
+            payload["rating"] = bad_rating
+        bad_rating_resp = client.post(f"/videos/review/{free_video.id}", json=payload)
+        assert bad_rating_resp.status_code == 400
+        assert "rating" in bad_rating_resp.get_json()["errors"]
+
     first = client.post(f"/videos/review/{free_video.id}", json={"rating": 4, "comment": "Good"})
     assert first.status_code == 201
     dup = client.post(f"/videos/review/{free_video.id}", json={"rating": 5, "comment": "Again"})
@@ -386,13 +481,13 @@ def test_review_video_bad_missing_duplicate_and_not_found(
 
 
 # ---------------------------------------------------------------------------
-# GET /videos/buy/<int:video_id>
+# POST /videos/buy/<int:video_id>
 # ---------------------------------------------------------------------------
 
 def test_buy_video_happy_path(
     monkeypatch, user_factory, tutor_factory, video_factory, login_client
 ):
-    """Authenticated user initializes Paystack checkout and receives 200 with auth_url."""
+    """Authenticated user initializes Paystack checkout via POST and receives 200 with auth_url."""
     _, profile = tutor_factory(email="tutor@example.com")
     video = video_factory(profile, is_free=False, price=2500.0)
     student = user_factory(email="buyer@example.com", password="pw")
@@ -410,65 +505,109 @@ def test_buy_video_happy_path(
     monkeypatch.setattr("app.videos.routes.initialize_transaction", fake_initialize)
     client = login_client("buyer@example.com", "pw")
 
-    resp = client.get(f"/videos/buy/{video.id}")
+    resp = client.post(f"/videos/buy/{video.id}")
     assert resp.status_code == 200
     assert resp.get_json() == {
         "message": "Payment Initialization successful",
         "auth_url": "https://checkout.paystack.com/test123",
     }
     assert captured["email"] == "buyer@example.com"
-    assert captured["amount"] == 250000.0
+    assert captured["amount"] == 250000
     assert captured["metadata"] == {"video_id": video.id, "student_id": student.id}
 
 
 def test_buy_video_not_logged_in(client, tutor_factory, video_factory):
-    """Unauthenticated GET /videos/buy/<id> returns 401."""
+    """Unauthenticated POST /videos/buy/<id> returns 401."""
     _, profile = tutor_factory()
     video = video_factory(profile)
 
-    resp = client.get(f"/videos/buy/{video.id}")
+    resp = client.post(f"/videos/buy/{video.id}")
     assert resp.status_code == 401
 
 
-def test_buy_video_already_purchased_missing_or_gateway_failure(
+def test_buy_video_already_purchased_free_owner_missing_or_gateway_failure(
     monkeypatch, user_factory, tutor_factory, video_factory, purchase_factory, login_client
 ):
-    """Already-purchased returns 403, missing video returns 404, and gateway failure returns 500."""
-    _, profile = tutor_factory(email="tutor@example.com")
+    """Owner/purchased return 403, free returns 400, missing returns 404, GET returns 405, failure returns 500."""
+    tutor_user, profile = tutor_factory(email="tutor@example.com", password="pw")
     owned_video = video_factory(profile, title="Owned", price=1000.0)
     other_video = video_factory(profile, title="Other", price=1000.0)
+    free_video = video_factory(profile, title="Free", is_free=True, price=0.0)
     student = user_factory(email="buyer@example.com", password="pw")
     purchase_factory(student, owned_video, amount_paid=1000.0, reference="ref_owned")
     client = login_client("buyer@example.com", "pw")
 
-    already_resp = client.get(f"/videos/buy/{owned_video.id}")
+    assert client.get(f"/videos/buy/{other_video.id}").status_code == 405
+
+    already_resp = client.post(f"/videos/buy/{owned_video.id}")
     assert already_resp.status_code == 403
     assert already_resp.get_json() == {"error": "You have already purchased this video"}
 
-    assert client.get("/videos/buy/99999").status_code == 404
+    free_resp = client.post(f"/videos/buy/{free_video.id}")
+    assert free_resp.status_code == 400
+    assert free_resp.get_json() == {"error": "This video is free and does not require purchase"}
+
+    assert client.post("/videos/buy/99999").status_code == 404
 
     monkeypatch.setattr("app.videos.routes.initialize_transaction", lambda *args: False)
-    fail_resp = client.get(f"/videos/buy/{other_video.id}")
+    fail_resp = client.post(f"/videos/buy/{other_video.id}")
     assert fail_resp.status_code == 500
     assert fail_resp.get_json() == {"message": "Payment Initialization failed"}
+
+    client.post("/auth/logout")
+    tutor_client = login_client(tutor_user.email, "pw")
+    owner_resp = tutor_client.post(f"/videos/buy/{other_video.id}")
+    assert owner_resp.status_code == 403
+    assert owner_resp.get_json() == {"error": "You cannot purchase your own video"}
 
 
 # ---------------------------------------------------------------------------
 # GET /videos/payment/callback
 # ---------------------------------------------------------------------------
 
-def test_payment_callback_happy_path_without_login(monkeypatch, app, client):
-    """Payment callback redirects to the frontend video page when verification succeeds."""
+def test_payment_callback_happy_path_without_login(
+    monkeypatch, app, client, user_factory, tutor_factory, video_factory
+):
+    """Payment callback verifies, records the purchase idempotently, and redirects to the video page."""
+    app.config["PAYSTACK_API_TEST_SKEY"] = "test-paystack-secret"
+    _, profile = tutor_factory(email="tutor@example.com")
+    video = video_factory(profile, price=2500.0)
+    student = user_factory(email="buyer@example.com")
+
     monkeypatch.setattr(
         "app.videos.routes.verify_transaction",
-        lambda ref: {"data": {"status": "success", "metadata": {"video_id": 42}}}
+        lambda ref: {
+            "data": {
+                "status": "success",
+                "amount": 250000,
+                "currency": "NGN",
+                "metadata": {"video_id": video.id, "student_id": student.id},
+            }
+        }
         if ref == "ref_ok"
         else False,
     )
 
-    resp = client.get("/videos/payment/callback?reference=ref_ok")
-    assert resp.status_code == 302
-    assert resp.headers["Location"] == f"{app.config['FRONTEND_BASE_URL']}videos/42"
+    resp1 = client.get("/videos/payment/callback?reference=ref_ok")
+    assert resp1.status_code == 302
+    assert resp1.headers["Location"] == f"{app.config['FRONTEND_BASE_URL']}videos/show_video/{video.id}"
+
+    # Re-visiting callback or receiving webhook for the same reference must not duplicate Purchase
+    resp2 = client.get("/videos/payment/callback?reference=ref_ok")
+    assert resp2.status_code == 302
+
+    raw_body = json.dumps(
+        {"event": "charge.success", "data": {"reference": "ref_ok"}}
+    ).encode("utf-8")
+    sig = _sign_payload("test-paystack-secret", raw_body)
+    webhook_resp = client.post(
+        "/videos/payment_webhook",
+        data=raw_body,
+        content_type="application/json",
+        headers={"x-paystack-signature": sig},
+    )
+    assert webhook_resp.status_code == 200
+    assert Purchase.query.filter_by(student_id=student.id, video_id=video.id).count() == 1
 
 
 def test_payment_callback_missing_or_failed_verification(monkeypatch, app, client):
@@ -590,3 +729,114 @@ def test_payment_webhook_bad_signature_failed_verify_and_wrong_method(
     assert failed_verify_resp.status_code == 400
 
     assert client.get("/videos/payment_webhook").status_code == 405
+
+
+def test_payment_webhook_rejects_underpaid_wrong_currency_and_missing_secret(
+    monkeypatch, app, client, user_factory, tutor_factory, video_factory
+):
+    """Webhook rejects underpaid/wrong-currency payloads (400), ignores other events (200), and 500s if unconfigured."""
+    app.config["PAYSTACK_API_TEST_SKEY"] = None
+    assert client.post("/videos/payment_webhook", json={}).status_code == 500
+
+    app.config["PAYSTACK_API_TEST_SKEY"] = "test-paystack-secret"
+    _, profile = tutor_factory(email="tutor@example.com")
+    video = video_factory(profile, price=3000.0)
+    student = user_factory(email="buyer@example.com")
+
+    underpaid_body = json.dumps(
+        {"event": "charge.success", "data": {"reference": "ref_under"}}
+    ).encode("utf-8")
+    underpaid_sig = _sign_payload("test-paystack-secret", underpaid_body)
+    monkeypatch.setattr(
+        "app.videos.routes.verify_transaction",
+        lambda ref: {
+            "data": {
+                "status": "success",
+                "amount": 100000,
+                "currency": "NGN",
+                "metadata": {"video_id": video.id, "student_id": student.id},
+            }
+        },
+    )
+    assert (
+        client.post(
+            "/videos/payment_webhook",
+            data=underpaid_body,
+            content_type="application/json",
+            headers={"x-paystack-signature": underpaid_sig},
+        ).status_code
+        == 400
+    )
+
+    monkeypatch.setattr(
+        "app.videos.routes.verify_transaction",
+        lambda ref: {
+            "data": {
+                "status": "success",
+                "amount": 300000,
+                "currency": "USD",
+                "metadata": {"video_id": video.id, "student_id": student.id},
+            }
+        },
+    )
+    assert (
+        client.post(
+            "/videos/payment_webhook",
+            data=underpaid_body,
+            content_type="application/json",
+            headers={"x-paystack-signature": underpaid_sig},
+        ).status_code
+        == 400
+    )
+    assert Purchase.query.filter_by(student_id=student.id, video_id=video.id).count() == 0
+
+    other_event_body = json.dumps(
+        {"event": "invoice.create", "data": {"reference": "ref_ignore"}}
+    ).encode("utf-8")
+    other_sig = _sign_payload("test-paystack-secret", other_event_body)
+    ignore_resp = client.post(
+        "/videos/payment_webhook",
+        data=other_event_body,
+        content_type="application/json",
+        headers={"x-paystack-signature": other_sig},
+    )
+    assert ignore_resp.status_code == 200
+    assert Purchase.query.count() == 0
+
+
+def test_payment_webhook_rejects_reused_reference_for_different_student_or_video(
+    monkeypatch, app, client, user_factory, tutor_factory, video_factory, purchase_factory
+):
+    """Replaying an existing paystack_reference with different student/video metadata returns 400."""
+    app.config["PAYSTACK_API_TEST_SKEY"] = "test-paystack-secret"
+    _, profile = tutor_factory(email="tutor@example.com")
+    v1 = video_factory(profile, title="V1", price=2000.0)
+    v2 = video_factory(profile, title="V2", price=2000.0)
+    s1 = user_factory(email="s1@example.com")
+    s2 = user_factory(email="s2@example.com")
+    purchase_factory(s1, v1, amount_paid=2000.0, reference="ref_taken")
+
+    raw_body = json.dumps(
+        {"event": "charge.success", "data": {"reference": "ref_taken"}}
+    ).encode("utf-8")
+    sig = _sign_payload("test-paystack-secret", raw_body)
+    monkeypatch.setattr(
+        "app.videos.routes.verify_transaction",
+        lambda ref: {
+            "data": {
+                "status": "success",
+                "amount": 200000,
+                "currency": "NGN",
+                "metadata": {"video_id": v2.id, "student_id": s2.id},
+            }
+        },
+    )
+
+    resp = client.post(
+        "/videos/payment_webhook",
+        data=raw_body,
+        content_type="application/json",
+        headers={"x-paystack-signature": sig},
+    )
+    assert resp.status_code == 400
+    assert Purchase.query.filter_by(student_id=s2.id, video_id=v2.id).count() == 0
