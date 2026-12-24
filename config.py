@@ -21,6 +21,7 @@ class Config:
     UPLOAD_FOLDER = os.path.join(os.path.dirname(__file__), "app/static/avatars")
     MAX_CONTENT_LENGTH = 2 * 1024 * 1024  # 2 MB upload limit
     WTF_CSRF_ENABLED = True
+    WTF_CSRF_SSL_STRICT = os.environ.get("WTF_CSRF_SSL_STRICT", "true").lower() == "true"
     SESSION_COOKIE_HTTPONLY = True
     SESSION_COOKIE_SAMESITE = os.environ.get("SESSION_COOKIE_SAMESITE", "Lax")
     SESSION_COOKIE_SECURE = os.environ.get("SESSION_COOKIE_SECURE", "false").lower() == "true"
