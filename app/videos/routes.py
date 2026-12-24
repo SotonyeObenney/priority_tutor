@@ -257,7 +257,7 @@ def buy(video_id):
 
     amount = int(round(float(current_video.price) * 100))
     frontend_base_url = current_app.config["FRONTEND_BASE_URL"]
-    callback_url = f"{frontend_base_url}videos/show_video/{current_video.id}"
+    callback_url = f"{frontend_base_url}/videos/show_video/{current_video.id}"
     metadata = {"video_id": video_id, "student_id": current_user.id}
 
     auth_url = initialize_transaction(
@@ -319,9 +319,9 @@ def payment_callback():
     frontend_base_url = current_app.config["FRONTEND_BASE_URL"]
     ok, video_id, _ = _verify_and_record_payment(reference)
     if not ok or video_id is None:
-        return redirect(f"{frontend_base_url}videos?error=payment_failed")
+        return redirect(f"{frontend_base_url}/videos?error=payment_failed")
 
-    return redirect(f"{frontend_base_url}videos/show_video/{video_id}")
+    return redirect(f"{frontend_base_url}/videos/show_video/{video_id}")
 
 
 @videos.route("/payment_webhook", methods=["POST"])
