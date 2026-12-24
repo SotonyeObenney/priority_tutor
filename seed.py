@@ -1,5 +1,4 @@
 import os
-from datetime import datetime as dt
 
 from werkzeug.security import generate_password_hash
 
@@ -9,60 +8,60 @@ from app.models import TutorProfile, University, User, Video
 
 app = create_app()
 
-seed_password = os.environ.get("SEED_TUTOR_PASSWORD")
-if not seed_password:
-    raise RuntimeError("Set SEED_TUTOR_PASSWORD in your environment before running seed.py")
+admin_password = os.environ.get("SEED_ADMIN_PASSWORD")
+tutor_password = os.environ.get("SEED_TUTOR_PASSWORD")
+if not admin_password or not tutor_password:
+    raise RuntimeError("Set SEED_ADMIN_PASSWORD and SEED_TUTOR_PASSWORD")
+
+
+def get_or_create(model, lookup, **extra):
+    """Return the row matching lookup. Create it only if it does not exist."""
+    row = model.query.filter_by(**lookup).first()
+    if row is None:
+        row = model(**lookup, **extra)
+        db.session.add(row)
+        db.session.flush()  # gives the new row its id before the commit
+    return row
+
 
 with app.app_context():
-    if not University.query.first():
-        uni = University(name="Default University", country="Nigeria")
-        db.session.add(uni)
-        db.session.flush()
-        university_id = uni.id
-    else:
-        university_id = University.query.first().id
-
-    new_user = User(
-        email="tutor1@email.com",
-        password_hash=generate_password_hash(seed_password),
-        full_name="Tutor 1",
-        faculty="Computing",
-        department="Computer Science",
-        level=300,
-        university_id=university_id,
-        is_student=True,
-        is_tutor=True,
-        is_admin=False,
-    )
-    db.session.add(new_user)
-    db.session.flush()
-
-    new_tutor = TutorProfile(
-        user_id=new_user.id,
-        bio="I like teaching",
-        courses="COS 202, PHY 102, MTH 102, BUS 202",
-        is_approved=True,
-    )
-    db.session.add(new_tutor)
-    db.session.flush()
-
-    sample_videos = [
-        Video(
-            tutor_id=new_tutor.id,
-            title="Test video for tutor profile 11",
-            description="Learn to code",
-            youtube_url="https://www.youtube.com/watch?v=AJbJYwEduso",
-            course_code="COS 202",
-            created_at=dt.now(),
-        ),
-        Video(
-            tutor_id=new_tutor.id,
-            title="COS 302 Sample",
-            description="Learn to code",
-            youtube_url="https://www.youtube.com/watch?v=AJbJYwEduso",
-            course_code="COS 302",
-            created_at=dt.now(),
-        ),
+    universities = [
+        get_or_create(University, {"name": name}, country="Nigeria")
+        for name in ["Test University A", "Test University B", "Test University C"]
     ]
-    db.session.add_all(sample_videos)
+
+    profile = {
+        "faculty": "Computing",
+        "department": "Software Engineering",
+        "level": 300,
+        "university_id": universities[0].id,
+    }
+
+    get_or_create(
+        User, {"email": "admin@email.com"},
+        password_hash=generate_password_hash(admin_password),
+        full_name="Test Admin", is_admin=True, **profile,
+    )
+    tutor_user = get_or_create(
+        User, {"email": "tutor1@email.com"},
+        password_hash=generate_password_hash(tutor_password),
+        full_name="Test Tutor", is_tutor=True, **profile,
+    )
+    tutor = get_or_create(
+        TutorProfile, {"user_id": tutor_user.id},
+        bio="I like teaching", courses="COS 202, COS 302", is_approved=True,
+    )
+
+    for title, course, is_free, price in [
+        ("Free sample", "COS 202", True, 0),
+        ("Paid sample", "COS 302", False, 500),
+    ]:
+        get_or_create(
+            Video, {"tutor_id": tutor.id, "title": title},
+            course_code=course, description="Test video",
+            youtube_url="https://www.youtube.com/watch?v=AJbJYwEduso",
+            is_free=is_free, price=price,
+        )
+
     db.session.commit()
+    print("Seeding done")
