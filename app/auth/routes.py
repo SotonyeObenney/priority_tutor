@@ -1,6 +1,6 @@
 from flask import render_template, redirect, url_for, flash, request, jsonify
 from . import auth 
-from ..extensions import db
+from ..extensions import db, csrf
 from ..models import User, University
 from werkzeug.security import generate_password_hash, check_password_hash
 from flask_wtf import FlaskForm
@@ -159,3 +159,14 @@ def get_csrf_token():
 def logout():
     logout_user()
     return jsonify({"message": "Logged out."}), 200
+
+@auth.route('/forgot-password', methods=['POST'])
+@csrf.exempt
+def forgot_password():
+  data = request.get_json(silent=True)
+  user_email = data.get('email')
+  user = User.query.filter_by(email=user_email).first()
+  if user:
+    print(user.email, user.full_name)
+  return jsonify({"status": "route working"})
+  
