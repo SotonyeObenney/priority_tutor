@@ -1,4 +1,4 @@
-from flask import render_template, redirect, url_for, flash, request, jsonify
+from flask import current_app, request, jsonify
 from . import auth 
 from ..extensions import db, csrf
 from ..models import User, University
@@ -10,6 +10,8 @@ from wtforms.validators import DataRequired #You can also add some length of cha
 
 from flask_login import login_user, login_required
 from flask_login import logout_user, current_user
+from .helpers import validate_password
+from .tokens import read_reset_token, make_reset_token
 
 
 # WTF-Forms
@@ -73,9 +75,10 @@ def register():
     if not email or not password or not full_name:
       return jsonify({'error':'All fields are required.'}), 400
 
-
-    if password != confirm_password:
-        return jsonify({'error':'Passwords must match'}), 400
+    #PASSWORD CHECKING
+    is_valid, reason = validate_password(password, confirm_password)
+    if not is_valid:
+        return jsonify({'error':reason}), 400
 
     
 
@@ -167,6 +170,31 @@ def forgot_password():
   user_email = data.get('email')
   user = User.query.filter_by(email=user_email).first()
   if user:
-    print(user.email, user.full_name)
+    token = make_reset_token(user)
+    base = current_app.config["FRONTEND_BASE_URL"]
+    print(f"{base}/auth/reset-password?token={token}")
   return jsonify({"status": "route working"})
+
+
+@auth.route('/reset-password', methods=['POST'])
+def reset_password():
+  data = request.get_json(silent=True)
+  print(data)
+  token = data.get("token")
+  password = data.get('password')
+  confirm_password = data.get('confirm_password')
+  user = read_reset_token(token)
+  if not user:
+    return jsonify({"error": "Invalid or expired link."}), 400
+
+  is_valid, reason = validate_password(password, confirm_password)
+  if not is_valid:
+    return jsonify({'error':reason}), 400
+  
+  user.password_hash = generate_password_hash(password)
+  db.session.commit()
+
+  return jsonify({"message": "Password updated."}), 200
+
+  
   
