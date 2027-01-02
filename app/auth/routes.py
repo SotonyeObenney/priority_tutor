@@ -1,13 +1,13 @@
 from flask import current_app, request, jsonify
 from . import auth 
-from ..extensions import db, csrf
+from ..extensions import db, limiter
 from ..models import User, University
 from werkzeug.security import generate_password_hash, check_password_hash
 from flask_wtf import FlaskForm
 from flask_wtf.csrf import generate_csrf
 from wtforms import StringField, SubmitField, EmailField, PasswordField
 from wtforms.validators import DataRequired #You can also add some length of characters
-
+import resend, os
 from flask_login import login_user, login_required
 from flask_login import logout_user, current_user
 from .helpers import validate_password
@@ -83,7 +83,6 @@ def register():
     
 
     if User.query.filter_by(email=email).first():
-        print("already registered")
         return jsonify({'error': 'email has already been registered'}), 409
 
     if register_form.validate_on_submit():
@@ -138,7 +137,6 @@ def login():
     user = User.query.filter_by(email=email).first()
 
     if not user:
-        print("No account found with that email.")
         return jsonify({"error": "Wrong email or password."}), 401
     
     if not check_password_hash(user.password_hash, password):
@@ -163,23 +161,64 @@ def logout():
     logout_user()
     return jsonify({"message": "Logged out."}), 200
 
+  
+def email_key():
+    data = request.get_json(silent=True) or {}
+    return str(data.get("email", "")).strip().lower()
+
+
+
 @auth.route('/forgot-password', methods=['POST'])
-@csrf.exempt
+@limiter.limit("3 per hour", key_func=email_key)
 def forgot_password():
   data = request.get_json(silent=True)
   user_email = data.get('email')
+  
+
   user = User.query.filter_by(email=user_email).first()
   if user:
     token = make_reset_token(user)
+    user_name = user.full_name
+    app_name = "Priority Tutor"
+    expiry_minutes = "30"
     base = current_app.config["FRONTEND_BASE_URL"]
-    print(f"{base}/auth/reset-password?token={token}")
-  return jsonify({"status": "route working"})
+    reset_url = f"{base}/reset-password?token={token}"
+
+
+    resend.api_key = os.environ["EMAIL_PROVIDER_API_KEY"]
+    
+    r = resend.Emails.send({
+      "from": "onboarding@resend.dev",
+      "to": f"{user_email}",
+      "subject": "Reset your password for Priority Tutor",
+      "html": f"""<div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; max-width: 480px; margin: 0 auto; padding: 24px; color: #1a1a1a;">
+    <h2 style="font-size: 20px; margin-bottom: 16px;">Reset your password</h2>
+    <p style="font-size: 15px; line-height: 1.5; margin-bottom: 20px;">
+      Hi {user_name}, we received a request to reset your password for <strong>{app_name}</strong>. Click the button below to choose a new one:
+    </p>
+    <a href="{reset_url}" style="display: inline-block; background-color: #111827; color: #ffffff; text-decoration: none; padding: 12px 24px; border-radius: 6px; font-size: 15px; font-weight: 500; margin-bottom: 20px;">
+      Reset Password
+    </a>
+    <p style="font-size: 13px; line-height: 1.5; color: #6b7280; margin-bottom: 12px;">
+      This link expires in {expiry_minutes} minutes. If the button doesn't work, copy and paste this link into your browser:<br>
+      <a href="{reset_url}" style="color: #4b5563;">{reset_url}</a>
+    </p>
+    <p style="font-size: 13px; line-height: 1.5; color: #6b7280; margin-top: 24px; border-top: 1px solid #e5e7eb; padding-top: 16px;">
+      Didn't request this? You can safely ignore this email—your password won't change.
+    </p>
+  </div>
+  """
+    })
+  return jsonify({"message": "If the email exists we sent a message."})
+
+
+ 
+
 
 
 @auth.route('/reset-password', methods=['POST'])
 def reset_password():
   data = request.get_json(silent=True)
-  print(data)
   token = data.get("token")
   password = data.get('password')
   confirm_password = data.get('confirm_password')
@@ -196,5 +235,4 @@ def reset_password():
 
   return jsonify({"message": "Password updated."}), 200
 
-  
-  
+

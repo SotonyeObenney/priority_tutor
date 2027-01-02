@@ -2,7 +2,9 @@ from flask import Flask, jsonify
 from flask_wtf.csrf import CSRFError
 
 from config import Config
-from .extensions import cors, csrf, db, login_manager, migrate
+from .extensions import cors, csrf, db, login_manager, migrate, limiter
+
+
 
 
 def create_app(config_class=Config):
@@ -14,6 +16,7 @@ def create_app(config_class=Config):
 
     migrate.init_app(app, db)
     db.init_app(app)
+    limiter.init_app(app) #Rate Limiter
     cors.init_app(
         app,
         supports_credentials=True,
@@ -29,6 +32,10 @@ def create_app(config_class=Config):
     @app.errorhandler(CSRFError)
     def handle_csrf_error(error):
         return jsonify({"error": "CSRF validation failed", "message": error.description}), 400
+
+    @app.errorhandler(429)
+    def too_many(e):
+      return jsonify({"error": "Too many attempts. Try again later."}), 429
 
     from .admin import admin as admin_blueprint
     from .auth import auth as auth_blueprint
